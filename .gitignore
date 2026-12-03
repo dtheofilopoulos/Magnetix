@@ -3,7 +3,10 @@ data/magnetix/rpc.auth
 data/magnetix/history.json
 data/magnetix/queue.json
 data/magnetix/*.tmp
-data/magnetix/.lock
+data/magnetix/.lock*
+data/magnetix/notify.json
+data/magnetix/organized.json
+pushover.sh
 data/magnetix/*.v3-imported
 data/magnetix/torrent.db
 data/magnetix/torrent.log
