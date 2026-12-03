@@ -139,22 +139,17 @@ class RichUI:
         self.verbose = verbose
 
     # -- building blocks ---------------------------------------------------
-    def _panel(self, body, title, subtitle=None, color="bright_black"):
+    def _panel(self, body, title, subtitle=None, color="bright_black", height=None):
         T = self.Text
-        return self.Panel(body, title=T(f" {title} ", style=f"bold {self.ACCENT}"), title_align="left",
-                          subtitle=T(f" {subtitle} ", style="bright_black") if subtitle else None,
-                          subtitle_align="right", box=self.box.ROUNDED, border_style=color, padding=(0, 1))
+        if isinstance(subtitle, str):
+            subtitle = T(subtitle, style="bright_black")
+        return self.Panel(body, title=T(title, style=f"bold {self.ACCENT}"), title_align="left",
+                          subtitle=subtitle, subtitle_align="right", box=self.box.ROUNDED,
+                          border_style=color, padding=(0, 1), height=height)
 
-    def _side_by_side(self, left, right, ratio=(3, 1)):
-        if self.c.width < 90:          # narrow terminal: stack instead
-            self.c.print(left)
-            self.c.print(right)
-            return
-        grid = self.Table.grid(expand=True, padding=(0, 1))
-        grid.add_column(ratio=ratio[0])
-        grid.add_column(ratio=ratio[1])
-        grid.add_row(left, right)
-        self.c.print(grid)
+    @property
+    def wide(self):
+        return self.c.width >= 90     # below this, panels stack instead of sitting side by side
 
     def _table(self, *cols):
         t = self.Table(box=self.box.SIMPLE_HEAD, expand=True, show_edge=False, pad_edge=False,
@@ -166,30 +161,29 @@ class RichUI:
     # -- sections ----------------------------------------------------------
     def header(self, info):
         T = self.Text
+        from rich.rule import Rule
         top = self.Table.grid(expand=True)
-        top.add_column()
-        top.add_column(justify="right")
-        top.add_row(T.assemble(("◆ MAGNETIX", f"bold {self.ACCENT}"), ("   RSS Magnet Links Downloader", "bold")),
-                    T(f" {VERSION} ", style=f"bold black on {self.ACCENT}"))
-        desc = T("Downloads matching titles from an RSS feed and automatically queues the torrents "
-                 "to a running Transmission RPC.", style="dim")
+        top.add_column(no_wrap=True)
+        top.add_column(justify="right", no_wrap=True)
+        top.add_row(T.assemble(("◆ MAGNETIX", f"bold {self.ACCENT}"), ("  RSS Magnet Links Downloader", "bold")),
+                    T.assemble((time.strftime("%a %d %b %Y · %H:%M"), "bright_black"), "  ",
+                               (f" {VERSION} ", f"bold black on {self.ACCENT}")))
+        desc = T("Queues new showRSS episodes from your watchlist on Transmission.",
+                 style="dim", overflow="ellipsis", no_wrap=True)
 
-        meta = self.Table.grid(expand=True, padding=(0, 2))
+        meta = self.Table.grid(expand=True, padding=(0, 1))
         for _ in range(2):
-            meta.add_column(style="bright_black", no_wrap=True)
+            meta.add_column(width=9, style="bright_black", no_wrap=True)
             meta.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
-        mode = (T(" DRY RUN ", style="bold black on yellow") if info["dry_run"]
-                else T("● live", style="green"))
+        mode = (T(" DRY RUN ", style="bold black on yellow") if info["dry_run"] else T("● live", style="green"))
+        queue = T(f"{info['queue']} pending", style="yellow") if info["queue"] else T("empty", style="dim")
         meta.add_row("Feed", info["feed"], "Revision", info["revision"])
         meta.add_row("RPC", info["rpc"], "License", "3-Clause BSD")
         meta.add_row("Mode", mode, "Depends", "python3 · feedparser · rich")
-        meta.add_row("History", f"{info['hashes']} releases · {info['episodes']} eps",
-                     "Queue", T(f"{info['queue']} pending", style="yellow") if info["queue"] else T("empty", style="dim"))
+        meta.add_row("History", f"{info['hashes']} releases · {info['episodes']} episodes", "Queue", queue)
 
-        body = self.Group(top, desc, T(""), meta)
-        self.c.print(self.Panel(body, box=self.box.HEAVY, border_style=self.ACCENT, padding=(1, 2),
-                                subtitle=T(time.strftime(" %A %d %B %Y · %H:%M "), style="bright_black"),
-                                subtitle_align="right"))
+        body = self.Group(top, desc, Rule(style="bright_black"), meta)
+        self.c.print(self.Panel(body, box=self.box.ROUNDED, border_style=self.ACCENT, padding=(0, 1)))
 
     def config(self, watchlist, blacklist, latest):
         T = self.Text
@@ -199,17 +193,26 @@ class RichUI:
         for s in watchlist:
             last = latest.get(s["key"])
             wl.add_row(s["name"], s["folder"] or "—", T(last, style="green") if last else T("—", style="bright_black"))
-        left = self._panel(wl, "Watchlist", f"{len(watchlist)} series")
 
-        if not BL_FILTER:
-            bl = T("filter off", style="dim")
-        elif blacklist:
-            joiner = T("\n") if self.c.width >= 90 else T("    ")   # list when side-by-side, one line when stacked
-            bl = joiner.join(T.assemble(("⊘ ", "red"), (b, "")) for b in blacklist)
-        else:
-            bl = T("empty", style="dim")
-        right = self._panel(bl, "Blacklist", f"{len(blacklist)} rules")
-        self._side_by_side(left, right)
+        if not self.wide:   # stacked: blacklist as a single line
+            bl = (T("    ").join(T.assemble(("⊘ ", "red"), (b, "")) for b in blacklist) if blacklist
+                  else T("filter off" if not BL_FILTER else "empty", style="dim"))
+            self.c.print(self._panel(wl, "Watchlist", f"{len(watchlist)} series"))
+            self.c.print(self._panel(bl, "Blacklist", f"{len(blacklist)} rules"))
+            return
+
+        bl = self._table(("Keyword", {"ratio": 1, "no_wrap": True, "overflow": "ellipsis"}))
+        for b in blacklist:
+            bl.add_row(T.assemble(("⊘ ", "red"), (b, "")))
+        if not blacklist:
+            bl.add_row(T("filter off" if not BL_FILTER else "empty", style="dim"))
+        height = max(len(watchlist), len(blacklist), 1) + 4   # rows + header + rule + 2 borders: equal boxes
+        grid = self.Table.grid(expand=True, padding=(0, 1))
+        grid.add_column(ratio=3)
+        grid.add_column(ratio=1)
+        grid.add_row(self._panel(wl, "Watchlist", f"{len(watchlist)} series", height=height),
+                     self._panel(bl, "Blacklist", f"{len(blacklist)} rules", height=height))
+        self.c.print(grid)
 
     def busy(self, msg):
         return self.c.status(self.Text(msg + "…", style="dim"), spinner="dots12", spinner_style=self.ACCENT)
@@ -220,6 +223,8 @@ class RichUI:
     def error(self, msg):
         self.c.print(self._panel(self.Text(msg, style="red"), "✗ Error", color="red"))
 
+    RESULT_W = 13   # status column width, shared by Feed and Transmission so the right edges line up
+
     def matches(self, rows, stats):
         T = self.Text
         shown = rows if self.verbose else [r for r in rows if r.status == "NEW"]
@@ -227,9 +232,9 @@ class RichUI:
         if shown:
             t = self._table(("", {"width": 1, "no_wrap": True}),
                             ("Show", {"no_wrap": True, "max_width": 20, "overflow": "ellipsis"}),
-                            ("Ep", {"no_wrap": True}),
+                            ("Episode", {"no_wrap": True}),
                             ("Release", {"ratio": 1, "no_wrap": True, "overflow": "ellipsis"}),
-                            ("Status", {"justify": "right", "no_wrap": True}))
+                            ("Status", {"justify": "right", "no_wrap": True, "min_width": self.RESULT_W}))
             for r in shown:
                 icon, style = self.STYLE.get(r.status, ("·", ""))
                 new = r.status == "NEW"
@@ -251,7 +256,7 @@ class RichUI:
         T = self.Text
         t = self._table(("", {"width": 1, "no_wrap": True}),
                         ("Release", {"ratio": 1, "no_wrap": True, "overflow": "ellipsis"}),
-                        ("Result", {"justify": "right", "no_wrap": True}))
+                        ("Result", {"justify": "right", "no_wrap": True, "min_width": self.RESULT_W}))
         for r in rows:
             icon, style = self.STYLE.get(r.status, ("·", ""))
             t.add_row(T(icon, style=style), T(r.title), T(r.note or r.status.lower(), style=style))
@@ -260,24 +265,18 @@ class RichUI:
 
     def footer(self, stats, elapsed):
         T = self.Text
-        tiles = self.Table.grid(expand=True, padding=(0, 1))
         spec = (("new", stats["new"], "green"), ("filtered", stats["filtered"], "red"),
-                ("known", stats["known"], "bright_black"), ("sent", stats["sent"], self.ACCENT),
+                ("known", stats["known"], "white"), ("sent", stats["sent"], self.ACCENT),
                 ("pending", stats["pending"], "yellow"))
+        grid = self.Table.grid(expand=True)
         for _ in spec:
-            tiles.add_column(ratio=1)
-        cells = []
-        for label, value, color in spec:
-            active = value > 0
-            body = self.Group(self.Align.center(T(str(value), style=f"bold {color}" if active else "bright_black")),
-                              self.Align.center(T(label, style="dim")))
-            cells.append(self.Panel(body, box=self.box.ROUNDED, border_style=color if active else "bright_black"))
-        tiles.add_row(*cells)
-        self.c.print(tiles)
+            grid.add_column(ratio=1, justify="center")
+        grid.add_row(*[T(str(v), style=f"bold {c}" if v else "bright_black") for _, v, c in spec])
+        grid.add_row(*[T(label, style="dim") for label, _, _ in spec])
         ok = not stats["pending"]
-        self.c.print(self.Align.right(T.assemble(
-            ("✓ finished" if ok else "⏸ finished with pending magnets", "green" if ok else "yellow"),
-            (f" in {elapsed:.1f}s ", "bright_black"))))
+        sub = T.assemble(("✓ finished" if ok else "⏸ pending, retried next run", "green" if ok else "yellow"),
+                         (f" · {elapsed:.1f}s", "bright_black"))
+        self.c.print(self._panel(grid, "Summary", sub, color="bright_black" if ok else "yellow"))
         self.c.print()
 
 
@@ -521,7 +520,7 @@ def main(argv=None, ui=None):
         "dry_run": args.dry_run,
         "feed": urlparse(args.feed).netloc or os.path.basename(args.feed),
         "rpc": urlparse(RPC_URL).netloc if RPC_ENABLED else "disabled",
-        "revision": time.strftime("%d %b %Y %H:%M", time.localtime(os.path.getmtime(__file__))),
+        "revision": time.strftime("%d %b %Y · %H:%M", time.localtime(os.path.getmtime(__file__))),
         "hashes": len(history["hashes"]), "episodes": len(history["episodes"]), "queue": len(queue),
     })
 
