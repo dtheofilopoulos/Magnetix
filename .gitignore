@@ -1,0 +1,10 @@
+# runtime state and secrets - never commit
+data/magnetix/rpc.auth
+data/magnetix/history.json
+data/magnetix/queue.json
+data/magnetix/*.tmp
+data/magnetix/.lock
+data/magnetix/*.v3-imported
+data/magnetix/torrent.db
+data/magnetix/torrent.log
+__pycache__/

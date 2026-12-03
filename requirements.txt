@@ -1,3 +1,2 @@
-python
-feedparser
-transmission-remote
+feedparser>=6
+rich>=13        # optional: terminal dashboard
